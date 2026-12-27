@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Detektor serangan jaringan</title>
+<meta name="claude:search" content="Aplikasi web interaktif untuk klasifikasi koneksi jaringan sebagai Normal atau Serangan memakai model Random Forest 100 pohon yang dilatih pada dataset NSL-KDD. Pengguna memilih contoh atau mengubah data koneksi, lalu melihat suara tiap pohon, menguji koneksi acak dari data uji, dan membaca hasil evaluasi model. Tampilan gelap bernuansa konsol jaringan. Disebut juga intrusion detection demo atau network attack classifier.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Satu dunia gelap: konsol jaringan. Aksen amber untuk kontrol, hijau/merah hanya untuk hasil. */
+:root{
+  --bg:#0a1520; --panel:#101f2e; --panel2:#142738; --line:#22405a; --txt:#e6eef6; --mut:#8aa3b8;
+  --acc:#ffc24b; --acc-ink:#1b1300; --ok:#3ddc97; --bad:#ff5c73; --cell:#1b3349;
+  --display:"Bricolage Grotesque","Trebuchet MS",system-ui,sans-serif;
+  --body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--txt);font-family:var(--body);font-size:16px;line-height:1.5;-webkit-text-size-adjust:100%}
+body{background:radial-gradient(900px 420px at 85% -80px,#17324a 0%,transparent 70%),var(--bg);min-height:100%}
+.wrap{max-width:760px;margin:0 auto;padding:22px 16px 56px}
+h1,h2,h3{font-family:var(--display);margin:0;text-wrap:balance;line-height:1.1}
+h1{font-size:clamp(30px,8vw,44px);font-weight:800;letter-spacing:-.02em}
+h2{font-size:22px;font-weight:700;letter-spacing:-.01em}
+h3{font-size:16px;font-weight:600;font-family:var(--body)}
+p{margin:0}
+.eyebrow{font-family:var(--mono);font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--acc)}
+.lede{color:var(--mut);max-width:60ch;margin-top:10px}
+.muted{color:var(--mut)}
+.mono{font-family:var(--mono)}
+.num{font-variant-numeric:tabular-nums}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+
+header{display:flex;flex-direction:column;gap:6px;margin-bottom:20px}
+
+/* tab */
+.tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:4px;margin-bottom:20px;position:sticky;top:8px;z-index:5}
+.tabs button{appearance:none;border:0;background:transparent;color:var(--mut);font:600 15px var(--body);padding:11px 6px;border-radius:10px;cursor:pointer}
+.tabs button[aria-selected="true"]{background:var(--acc);color:var(--acc-ink)}
+.tabs button:not([aria-selected="true"]):hover{color:var(--txt);background:var(--panel2)}
+section[hidden]{display:none}
+.stack{display:flex;flex-direction:column;gap:18px}
+
+/* kartu */
+.card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:16px}
+.card h2,.card h3{margin-bottom:10px}
+.label-sm{font-size:13px;color:var(--mut)}
+
+/* contoh */
+.chips{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px;scrollbar-width:thin;margin:0 -16px;padding-left:16px;padding-right:16px}
+.chip{flex:0 0 auto;appearance:none;display:flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--panel2);color:var(--txt);font:500 14px var(--body);padding:9px 13px;border-radius:999px;cursor:pointer;white-space:nowrap}
+.chip:hover{border-color:var(--acc)}
+.chip[aria-pressed="true"]{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc) inset}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--mut)}
+.dot.n{background:var(--ok)} .dot.a{background:var(--bad)}
+
+/* verdict */
+.verdict{display:flex;gap:16px;align-items:center;border-radius:18px;padding:16px;background:var(--panel);border:1px solid var(--line);transition:border-color .3s}
+.verdict.normal{border-color:color-mix(in srgb,var(--ok) 60%,var(--line))}
+.verdict.attack{border-color:color-mix(in srgb,var(--bad) 65%,var(--line))}
+.forest{display:grid;grid-template-columns:repeat(10,1fr);gap:3px;width:132px;flex:0 0 auto}
+@media (min-width:520px){.forest{width:230px;gap:3px}.verdict{gap:22px}}
+.cell{aspect-ratio:1;border-radius:3px;background:var(--cell);transition:background-color .28s}
+.cell.a{background:var(--bad)} .cell.n{background:var(--ok)}
+.vtext{flex:1 1 0;min-width:0}
+.vlabel{font-family:var(--display);font-weight:800;font-size:clamp(22px,6.6vw,46px);letter-spacing:-.02em;line-height:1}
+.normal .vlabel{color:var(--ok)} .attack .vlabel{color:var(--bad)}
+.vsub{margin-top:8px}
+.vsub{font-size:14px}.vsub b{font-size:20px}.pp{margin-top:6px;font-size:13px;color:var(--mut)}
+.pbar{position:relative;height:10px;border-radius:6px;background:linear-gradient(90deg,var(--ok),#2a4a3d 48%,#4d2a38 52%,var(--bad));margin:14px 0 6px;opacity:.9}
+.pbar i{position:absolute;top:-5px;width:4px;height:20px;border-radius:2px;background:#fff;left:50%;transform:translateX(-50%);transition:left .5s cubic-bezier(.2,.8,.2,1)}
+.pmeta{display:flex;justify-content:space-between;font-size:12px;color:var(--mut)}
+.note{font-size:13px;color:var(--mut)}
+
+/* form */
+.grid{display:grid;gap:12px}
+.g3{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.g2{grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
+.f{display:flex;flex-direction:column;gap:5px;min-width:0}
+.f label{font-size:13px;font-weight:500}
+.f label small{color:var(--mut);font-weight:400}
+select,input[type=number]{width:100%;appearance:none;background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:10px 11px;font:500 15px var(--mono);min-height:44px}
+select{background-image:linear-gradient(45deg,transparent 50%,var(--mut) 50%),linear-gradient(135deg,var(--mut) 50%,transparent 50%);background-position:calc(100% - 17px) 19px,calc(100% - 12px) 19px;background-size:5px 5px,5px 5px;background-repeat:no-repeat;padding-right:30px}
+select:hover,input[type=number]:hover{border-color:#37607f}
+.hint{font-size:12px;color:var(--mut);min-height:18px}
+.rng{display:flex;align-items:center;gap:10px}
+input[type=range]{flex:1;accent-color:var(--acc);min-width:0;height:32px}
+.rv{font:500 14px var(--mono);width:44px;text-align:right}
+.sw{display:flex;align-items:center;gap:10px;min-height:44px;font-size:14px;cursor:pointer}
+.sw input{width:22px;height:22px;accent-color:var(--acc)}
+details{border:1px solid var(--line);border-radius:14px;background:var(--panel2)}
+summary{cursor:pointer;padding:13px 14px;font-weight:600;font-size:14px}
+details .grid{padding:4px 14px 14px}
+.mini label{font:400 12px var(--mono);color:var(--mut);overflow-wrap:anywhere}
+.mini input{min-height:38px;padding:7px 9px;font-size:14px}
+
+/* tombol */
+.btn{appearance:none;border:0;border-radius:12px;background:var(--acc);color:var(--acc-ink);font:700 16px var(--body);padding:13px 18px;min-height:48px;cursor:pointer}
+.btn:hover{filter:brightness(1.08)}
+.btn.ghost{background:transparent;color:var(--txt);border:1px solid var(--line)}
+.btn.ghost:hover{border-color:var(--acc)}
+.row{display:flex;flex-wrap:wrap;gap:10px}
+
+/* uji acak */
+.kv{display:flex;flex-wrap:wrap;gap:8px 18px;font:500 14px var(--mono);margin-bottom:14px}
+.kv span b{color:var(--mut);font-weight:400}
+.answer{margin-top:14px;padding:12px 14px;border-radius:12px;background:var(--panel2);border:1px solid var(--line);font-size:15px}
+.answer.right{border-color:var(--ok)} .answer.wrong{border-color:var(--bad)}
+.badge{display:inline-block;font:600 12px var(--body);padding:2px 9px;border-radius:999px;border:1px solid var(--acc);color:var(--acc);margin-left:6px;vertical-align:1px}
+.score{font:500 14px var(--mono);color:var(--mut)}
+.score b{color:var(--txt)}
+
+/* hasil */
+.big{font-family:var(--display);font-weight:800;font-size:clamp(54px,16vw,84px);line-height:1;letter-spacing:-.03em}
+.cm{display:grid;grid-template-columns:auto 1fr 1fr;gap:6px;align-items:stretch;font-size:13px}
+.cm .h{color:var(--mut);display:flex;align-items:center;justify-content:center;text-align:center;padding:2px 4px}
+.cm .c{border-radius:12px;padding:14px 6px;text-align:center;font:600 22px var(--mono);border:1px solid var(--line)}
+.cm .c small{display:block;font:400 11px var(--body);color:var(--mut);margin-top:2px}
+.c.good{background:color-mix(in srgb,var(--ok) 20%,var(--panel2));border-color:color-mix(in srgb,var(--ok) 55%,var(--line))}
+.c.badc{background:color-mix(in srgb,var(--bad) 20%,var(--panel2));border-color:color-mix(in srgb,var(--bad) 55%,var(--line))}
+.c.mid{background:color-mix(in srgb,var(--acc) 12%,var(--panel2))}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line)}
+th{color:var(--mut);font-weight:500;font-size:12px}
+td.v{font-family:var(--mono);text-align:right}
+th:not(:first-child){text-align:right}
+.bars{display:flex;flex-direction:column;gap:9px}
+.br{display:grid;grid-template-columns:minmax(120px,40%) 1fr 52px;gap:8px;align-items:center;font-size:13px}
+.br .n{font-family:var(--mono);font-size:12px;overflow-wrap:anywhere}
+.br .t{height:12px;background:var(--cell);border-radius:6px;overflow:hidden}
+.br .t i{display:block;height:100%;border-radius:6px;background:var(--acc)}
+.br .p{font-family:var(--mono);text-align:right;color:var(--mut)}
+.br.cmp .t i.a{background:var(--bad)} .br.cmp .t i.b{background:var(--ok)}
+.tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.tags span{font:400 12px var(--mono);border:1px solid var(--line);border-radius:8px;padding:3px 8px;color:var(--mut)}
+.team{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;font-size:14px}
+.team div{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.team span{display:block;font:400 12px var(--mono);color:var(--mut)}
+#mini{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);width:calc(100% - 32px);max-width:420px;display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:10px 14px;z-index:6;box-shadow:0 8px 24px #0009;font-size:14px}
+#mini[hidden]{display:none}
+#mini b{font-family:var(--display);font-size:18px}
+#mini.attack{border-color:var(--bad)}#mini.attack b{color:var(--bad)}#mini.normal{border-color:var(--ok)}#mini.normal b{color:var(--ok)}
+footer{margin-top:30px;font-size:12px;color:var(--mut)}
+#err{color:var(--bad);font-size:14px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="eyebrow">NSL-KDD · Random Forest · 100 pohon</div>
+    <h1>Detektor serangan jaringan</h1>
+    <p class="lede">Satu koneksi jaringan diperiksa oleh 100 pohon keputusan. Masing-masing memberi suara, dan suara terbanyak menentukan: Normal atau Serangan.</p>
+  </header>
+
+  <div class="tabs" role="tablist" aria-label="Menu">
+    <button role="tab" id="tab-coba" aria-controls="p-coba" aria-selected="true">Coba model</button>
+    <button role="tab" id="tab-acak" aria-controls="p-acak" aria-selected="false">Uji acak</button>
+    <button role="tab" id="tab-hasil" aria-controls="p-hasil" aria-selected="false">Hasil</button>
+  </div>
+
+  <p id="err" role="alert" hidden></p>
+
+  <!-- COBA MODEL -->
+  <section id="p-coba" role="tabpanel" aria-labelledby="tab-coba" class="stack">
+    <div>
+      <h2>Pilih contoh koneksi</h2>
+      <p class="note" style="margin:4px 0 10px">Contoh nyata dari data latih. Titik hijau berarti label aslinya Normal, titik merah berarti Serangan.</p>
+      <div class="chips" id="chips"></div>
+    </div>
+    <div class="verdict" id="v1" aria-live="polite"></div>
+    <div class="card">
+      <h2>Ubah data koneksi</h2>
+      <p class="note" style="margin-bottom:14px">Hasil di atas berubah langsung saat kamu mengubah isian. Fitur lain tetap memakai nilai contoh yang dipilih.</p>
+      <div class="stack" id="form"></div>
+    </div>
+  </section>
+
+  <!-- UJI ACAK -->
+  <section id="p-acak" role="tabpanel" aria-labelledby="tab-acak" class="stack" hidden>
+    <div class="card">
+      <h2>Koneksi acak dari data uji</h2>
+      <p class="note" style="margin-bottom:14px">Diambil dari sampel 2.000 koneksi KDDTest+, data yang tidak dipakai saat melatih model. Tebakan model lalu dibandingkan dengan jawaban sebenarnya.</p>
+      <div class="row">
+        <button class="btn" id="btn-acak">Ambil koneksi acak</button>
+        <button class="btn ghost" id="btn-massal">Uji 2.000 koneksi sekaligus</button>
+      </div>
+      <p class="score" id="score" style="margin-top:12px">Belum ada koneksi yang diuji.</p>
+    </div>
+    <div id="acak-out" class="stack" hidden>
+      <div class="card">
+        <div class="kv" id="acak-kv"></div>
+        <div class="verdict" id="v2" aria-live="polite"></div>
+        <div class="answer" id="answer" hidden></div>
+      </div>
+    </div>
+    <div class="card" id="massal-out" hidden></div>
+  </section>
+
+  <!-- HASIL -->
+  <section id="p-hasil" role="tabpanel" aria-labelledby="tab-hasil" class="stack" hidden>
+    <div class="card">
+      <div class="label-sm">Akurasi pada KDDTest+ (22.544 koneksi)</div>
+      <div class="big num" id="h-acc" style="margin:6px 0 4px">77,07%</div>
+      <p class="muted">Model baik mengenali lalu lintas normal, tetapi sebagian serangan masih lolos.</p>
+    </div>
+    <div class="card">
+      <h2>Confusion matrix</h2>
+      <div class="cm" id="h-cm"></div>
+      <table style="margin-top:14px" id="h-tbl"></table>
+    </div>
+    <div class="card">
+      <h2>Mengapa 77% dan bukan 99%?</h2>
+      <div class="bars" id="h-cmp"></div>
+      <p style="margin-top:12px" id="h-why"></p>
+      <div class="tags" id="h-new"></div>
+    </div>
+    <div class="card">
+      <h2>Fitur yang paling berpengaruh</h2>
+      <p class="note" style="margin-bottom:12px">Seberapa besar tiap fitur dipakai pohon-pohon untuk memisahkan Normal dari Serangan.</p>
+      <div class="bars" id="h-imp"></div>
+    </div>
+    <div class="card">
+      <h2>Tentang proyek</h2>
+      <p class="muted" style="margin-bottom:12px">Klasifikasi Serangan Jaringan Menggunakan Random Forest. Mata kuliah Machine Learning, dataset NSL-KDD dari Kaggle. Model ini sama dengan notebook: 100 pohon, random_state 42, dilatih pada 125.973 koneksi KDDTrain+.</p>
+      <div class="team">
+        <div>Mochamad Iqbal Kasuma<span>202343500504</span></div>
+        <div>Muhammad Ibnu Alfarizi<span>202343500498</span></div>
+        <div>Nicolaus Yulian<span>202343500428</span></div>
+        <div>Ahya Nur Wahyudin<span>202343500534</span></div>
+      </div>
+    </div>
+  </section>
+
+  <div id="mini" hidden aria-live="polite"><b></b><span></span></div>
+  <footer>Model dijalankan langsung di browser. Tidak ada data yang dikirim ke mana pun.</footer>
+</div>
+
+<script>
+(function(){
+'use strict';
+const $=(s,r=document)=>r.querySelector(s);
+const fmt=(n,d=0)=>{const s=Number(n).toFixed(d);let [i,f]=s.split('.');i=i.replace(/\B(?=(\d{3})+(?!\d))/g,'.');return f?i+','+f:i};
+const pct=(a,b)=>b?fmt(100*a/b,1)+'%':'-';
+
+const LABEL={protocol_type:'Protokol',service:'Layanan',flag:'Status koneksi',src_bytes:'Byte terkirim',dst_bytes:'Byte diterima',count:'Koneksi ke host sama',srv_count:'Koneksi ke layanan sama',serror_rate:'Rasio error SYN',same_srv_rate:'Rasio layanan sama',dst_host_same_srv_rate:'Rasio layanan sama (host tujuan)',logged_in:'Berhasil login'};
+const SMALL={src_bytes:'src_bytes',dst_bytes:'dst_bytes',count:'count, 2 detik terakhir',srv_count:'srv_count',serror_rate:'serror_rate',same_srv_rate:'same_srv_rate',dst_host_same_srv_rate:'dst_host_same_srv_rate',protocol_type:'protocol_type',service:'service',flag:'flag'};
+const FLAGHINT={SF:'Koneksi selesai normal',S0:'SYN dikirim, tidak ada balasan',REJ:'Koneksi ditolak',RSTO:'Direset oleh pengirim',RSTR:'Direset oleh penerima',S1:'Tersambung, belum ditutup',S2:'Penutupan sepihak oleh pengirim',S3:'Penutupan sepihak oleh penerima',SH:'SYN lalu FIN, tanpa balasan',OTH:'Lainnya',RSTOS0:'SYN lalu reset oleh pengirim'};
+const PRESETS=[['http','Penelusuran web (http)'],['ftp','Transfer file (ftp)'],['neptune','Neptune: banjir SYN'],['smurf','Smurf: banjir ICMP'],['portsweep','Portsweep: pindai port']];
+
+let META=null,SAMPLE=null,MF,MT,MR,OFF;
+let X=new Float32Array(41),FI={},tab='coba',activePreset='http';
+const ctrls={};  // nama fitur -> elemen kontrol
+let v1,v2;
+
+/* ---------- model ---------- */
+function dec(b64,Type){const bin=atob(b64),u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);return new Type(u.buffer)}
+function classify(x){ // x: Float32Array(41) -> {p, hard, v}
+  const v=new Float32Array(100);let s=0,h=0;
+  for(let k=0;k<100;k++){const o=OFF[k];let i=0;while(MF[o+i]!==255){i=(x[MF[o+i]]<=MT[o+i])?i+1:MR[o+i]}const p=MT[o+i];v[k]=p;s+=p;if(p>0.5)h++}
+  return {p:s/100,hard:h,v};
+}
+
+/* ---------- panel hasil per koneksi ---------- */
+function makeVerdict(box){
+  box.innerHTML='<div class="forest" role="img" aria-label="Suara 100 pohon"></div><div class="vtext"><div class="vlabel">Memuat…</div><div class="vsub muted"></div><div class="pbar"><i></i></div><div class="pmeta"><span>Normal</span><span>Serangan</span></div><div class="pp"></div></div>';
+  const f=$('.forest',box);for(let i=0;i<100;i++){const d=document.createElement('div');d.className='cell';f.appendChild(d)}
+  const cells=[...f.children];
+  return {set(r){
+    const atk=r.p>0.5;
+    box.classList.toggle('attack',atk);box.classList.toggle('normal',!atk);
+    cells.forEach((c,i)=>{c.style.transitionDelay=(i*6)+'ms';const a=r.v[i]>0.5;c.className='cell '+(a?'a':'n')});
+    $('.vlabel',box).textContent=atk?'SERANGAN':'NORMAL';
+    $('.vsub',box).innerHTML='<b class="num">'+r.hard+'</b> dari 100 pohon memilih Serangan';
+    $('.pbar i',box).style.left=Math.min(98,Math.max(2,r.p*100))+'%';
+    $('.pp',box).textContent='Peluang serangan '+fmt(r.p*100,0)+'%';
+    f.setAttribute('aria-label','Suara 100 pohon: '+r.hard+' Serangan, '+(100-r.hard)+' Normal');
+  }};
+}
+
+/* ---------- form ---------- */
+function field(label,small,inner,hintId){const d=document.createElement('div');d.className='f';d.innerHTML='<label>'+label+(small?' <small>'+small+'</small>':'')+'</label>';d.appendChild(inner);if(hintId){const h=document.createElement('div');h.className='hint';h.id=hintId;d.appendChild(h)}return d}
+function mkSelect(name,list){const s=document.createElement('select');s.id='f-'+name;list.forEach((t,i)=>{const o=document.createElement('option');o.value=i;o.textContent=t;s.appendChild(o)});s.addEventListener('input',()=>{X[FI[name]]=+s.value;edited()});ctrls[name]=s;return s}
+function mkNum(name,step){const n=document.createElement('input');n.type='number';n.id='f-'+name;n.inputMode='decimal';n.min='0';n.step=step||'any';n.addEventListener('input',()=>{const v=parseFloat(n.value);X[FI[name]]=isNaN(v)?0:v;edited()});ctrls[name]=n;return n}
+function mkRange(name){const w=document.createElement('div');w.className='rng';const r=document.createElement('input');r.type='range';r.id='f-'+name;r.min=0;r.max=1;r.step=0.01;const o=document.createElement('span');o.className='rv';r.addEventListener('input',()=>{X[FI[name]]=+r.value;o.textContent=(+r.value).toFixed(2);edited()});w.append(r,o);ctrls[name]=r;r._o=o;return w}
+function buildForm(){
+  const F=$('#form');F.innerHTML='';
+  const e=META.enc;
+  const g1=document.createElement('div');g1.className='grid g3';
+  g1.append(field(LABEL.protocol_type,SMALL.protocol_type,mkSelect('protocol_type',e.protocol_type)),
+            field(LABEL.service,SMALL.service,mkSelect('service',e.service)),
+            field(LABEL.flag,SMALL.flag,mkSelect('flag',e.flag),'flaghint'));
+  const g2=document.createElement('div');g2.className='grid g3';
+  ['src_bytes','dst_bytes','count','srv_count'].forEach(n=>g2.append(field(LABEL[n],SMALL[n],mkNum(n,'1'))));
+  const g3=document.createElement('div');g3.className='grid g2';
+  ['serror_rate','same_srv_rate','dst_host_same_srv_rate'].forEach(n=>g3.append(field(LABEL[n],SMALL[n],mkRange(n))));
+  const sw=document.createElement('label');sw.className='sw';const cb=document.createElement('input');cb.type='checkbox';cb.id='f-logged_in';cb.addEventListener('input',()=>{X[FI.logged_in]=cb.checked?1:0;edited()});ctrls.logged_in=cb;sw.append(cb,document.createTextNode('Berhasil login ke layanan (logged_in)'));
+  const main=new Set(['protocol_type','service','flag','src_bytes','dst_bytes','count','srv_count','serror_rate','same_srv_rate','dst_host_same_srv_rate','logged_in']);
+  const det=document.createElement('details');const sm=document.createElement('summary');sm.textContent='Semua fitur lainnya ('+(META.feats.length-main.size)+')';det.appendChild(sm);
+  const gm=document.createElement('div');gm.className='grid g3 mini';
+  META.feats.filter(n=>!main.has(n)).forEach(n=>{const d=field(n,'',mkNum(n));d.classList.add('mini');gm.append(d)});
+  det.appendChild(gm);
+  F.append(g1,g2,g3,sw,det);
+}
+function syncForm(){
+  META.feats.forEach((n,i)=>{const c=ctrls[n];if(!c)return;const v=X[i];
+    if(c.type==='checkbox')c.checked=v>0.5;
+    else if(c.type==='range'){c.value=v;c._o.textContent=(+v).toFixed(2)}
+    else if(c.tagName==='SELECT')c.value=String(Math.round(v));
+    else c.value=String(+(+v).toFixed(4));});
+  flagHint();
+}
+function flagHint(){const h=$('#flaghint');if(h)h.textContent=FLAGHINT[META.enc.flag[Math.round(X[FI.flag])]]||''}
+
+/* ---------- logika tab coba ---------- */
+function run1(){const r=classify(X);v1.set(r);flagHint();const m=$('#mini');m.className=r.p>0.5?'attack':'normal';$('b',m).textContent=r.p>0.5?'SERANGAN':'NORMAL';$('span',m).textContent=r.hard+' dari 100 pohon memilih Serangan';hotSave()}
+let inView=true;function updMini(){const m=$('#mini');m.hidden=inView||tab!=='coba'}
+function edited(){activePreset=null;markChips();run1()}
+function markChips(){document.querySelectorAll('.chip').forEach(c=>c.setAttribute('aria-pressed',String(c.dataset.k===activePreset)))}
+function loadPreset(k){const p=META.presets[k];X=Float32Array.from(p.x);activePreset=k;syncForm();markChips();run1()}
+function buildChips(){
+  const c=$('#chips');c.innerHTML='';
+  PRESETS.forEach(([k,t])=>{const p=META.presets[k];const b=document.createElement('button');b.className='chip';b.dataset.k=k;b.type='button';b.setAttribute('aria-pressed','false');b.innerHTML='<span class="dot '+(p.label==='normal'?'n':'a')+'"></span>'+t;b.addEventListener('click',()=>loadPreset(k));c.appendChild(b)});
+}
+
+/* ---------- uji acak ---------- */
+let score={n:0,ok:0};
+function showScore(){$('#score').innerHTML=score.n?('Skor model: <b class="num">'+score.ok+'</b> benar dari <b class="num">'+score.n+'</b> koneksi ('+fmt(100*score.ok/score.n,0)+'%)'):'Belum ada koneksi yang diuji.'}
+function randomOne(){
+  const r=SAMPLE[Math.floor(Math.random()*SAMPLE.length)];
+  const x=Float32Array.from(r.x),res=classify(x),atk=res.p>0.5,real=r.label!=='normal';
+  $('#acak-out').hidden=false;
+  const g=n=>x[FI[n]];
+  $('#acak-kv').innerHTML=['<span><b>protokol</b> '+META.enc.protocol_type[g('protocol_type')]+'</span>','<span><b>layanan</b> '+META.enc.service[g('service')]+'</span>','<span><b>flag</b> '+META.enc.flag[g('flag')]+'</span>','<span><b>src_bytes</b> '+fmt(g('src_bytes'))+'</span>','<span><b>dst_bytes</b> '+fmt(g('dst_bytes'))+'</span>','<span><b>count</b> '+fmt(g('count'))+'</span>'].join('');
+  const a=$('#answer');a.hidden=true;v2.set(res);
+  setTimeout(()=>{
+    const right=atk===real;score.n++;if(right)score.ok++;showScore();
+    a.className='answer '+(right?'right':'wrong');
+    a.innerHTML=(right?'<b style="color:var(--ok)">Tebakan benar.</b> ':'<b style="color:var(--bad)">Tebakan salah.</b> ')+'Jawaban sebenarnya: <b>'+(real?'Serangan':'Normal')+'</b>'+(real?' ('+r.label+')':'')+(r.new?'<span class="badge">jenis serangan baru</span>':'')+(r.new?'<div class="note" style="margin-top:6px">Jenis ini tidak ada di data latih, jadi model belum pernah melihatnya.</div>':'');
+    a.hidden=false;
+  },650);
+}
+function massal(){
+  let tp=0,tn=0,fp=0,fn=0,kn={t:0,d:0},nw={t:0,d:0};
+  SAMPLE.forEach(r=>{const atk=classify(Float32Array.from(r.x)).p>0.5,real=r.label!=='normal';
+    if(real){if(atk){tp++}else{fn++}if(r.new){nw.t++;if(atk)nw.d++}else{kn.t++;if(atk)kn.d++}}else{if(atk){fp++}else{tn++}}});
+  const n=SAMPLE.length,acc=(tp+tn)/n;
+  const o=$('#massal-out');o.hidden=false;
+  o.innerHTML='<h2>Hasil uji '+fmt(n)+' koneksi</h2><div class="big num" style="font-size:clamp(44px,13vw,64px)">'+fmt(acc*100,1)+'%</div><p class="muted" style="margin:4px 0 14px">akurasi pada sampel ini</p>'
+   +'<div class="bars"><div class="br"><span>Normal dikenali</span><span class="t"><i style="width:'+(100*tn/(tn+fp))+'%;background:var(--ok)"></i></span><span class="p">'+pct(tn,tn+fp)+'</span></div>'
+   +'<div class="br"><span>Serangan dikenal terdeteksi</span><span class="t"><i style="width:'+(100*kn.d/Math.max(1,kn.t))+'%;background:var(--ok)"></i></span><span class="p">'+pct(kn.d,kn.t)+'</span></div>'
+   +'<div class="br"><span>Serangan baru terdeteksi</span><span class="t"><i style="width:'+(100*nw.d/Math.max(1,nw.t))+'%;background:var(--bad)"></i></span><span class="p">'+pct(nw.d,nw.t)+'</span></div></div>'
+   +'<p class="note" style="margin-top:12px">Serangan dikenal: '+fmt(kn.d)+' dari '+fmt(kn.t)+'. Serangan baru (jenis yang tidak ada di data latih): '+fmt(nw.d)+' dari '+fmt(nw.t)+'. Angka ini dihitung langsung dari sampel, jadi bisa sedikit berbeda dari evaluasi penuh.</p>';
+}
+
+/* ---------- tab hasil ---------- */
+function buildHasil(){
+  const cm=META.cm,tn=cm[0][0],fp=cm[0][1],fn=cm[1][0],tp=cm[1][1],n=tn+fp+fn+tp;
+  $('#h-acc').textContent=fmt(META.acc,2)+'%';
+  $('#h-cm').innerHTML='<span></span><div class="h">Tebakan Normal</div><div class="h">Tebakan Serangan</div>'
+   +'<div class="h">Aslinya Normal</div><div class="c good">'+fmt(tn)+'<small>benar</small></div><div class="c mid">'+fmt(fp)+'<small>alarm palsu</small></div>'
+   +'<div class="h">Aslinya Serangan</div><div class="c badc">'+fmt(fn)+'<small>serangan lolos</small></div><div class="c good">'+fmt(tp)+'<small>benar</small></div>';
+  const pN=tn/(tn+fn),rN=tn/(tn+fp),pS=tp/(tp+fp),rS=tp/(tp+fn);
+  $('#h-tbl').innerHTML='<tr><th>Kelas</th><th>Precision</th><th>Recall</th><th>Jumlah</th></tr>'
+   +'<tr><td>Normal</td><td class="v">'+fmt(pN*100,0)+'%</td><td class="v">'+fmt(rN*100,0)+'%</td><td class="v">'+fmt(tn+fp)+'</td></tr>'
+   +'<tr><td>Serangan</td><td class="v">'+fmt(pS*100,0)+'%</td><td class="v">'+fmt(rS*100,0)+'%</td><td class="v">'+fmt(tp+fn)+'</td></tr>';
+  $('#h-cmp').innerHTML='<div class="br cmp"><span>Diuji pada KDDTest+<br><small class="muted">ada serangan baru</small></span><span class="t"><i class="a" style="width:'+META.acc+'%"></i></span><span class="p">'+fmt(META.acc,2)+'%</span></div>'
+   +'<div class="br cmp"><span>Split 80:20 KDDTrain+<br><small class="muted">serangan sejenis</small></span><span class="t"><i class="b" style="width:'+META.acc2+'%"></i></span><span class="p">'+fmt(META.acc2,2)+'%</span></div>';
+  $('#h-why').innerHTML='Data uji memuat <b>'+META.new_attacks.length+' jenis serangan</b> yang tidak ada di data latih, sekitar '+fmt(META.new_rows)+' koneksi atau '+fmt(100*META.new_rows/META.test_attack,0)+'% dari '+fmt(META.test_attack)+' serangan di data uji. Akurasi tinggi belum tentu berarti model siap menghadapi serangan baru.';
+  $('#h-new').innerHTML=META.new_attacks.map(a=>'<span>'+a+'</span>').join('');
+  const mx=META.imp[0][1];
+  $('#h-imp').innerHTML=META.imp.map(([n,v])=>'<div class="br"><span class="n">'+n+'</span><span class="t"><i style="width:'+(100*v/mx)+'%"></i></span><span class="p">'+fmt(v*100,1)+'%</span></div>').join('');
+}
+
+/* ---------- tab & state ---------- */
+function setTab(t){
+  tab=t;updMini();
+  ['coba','acak','hasil'].forEach(k=>{const on=k===t;$('#tab-'+k).setAttribute('aria-selected',String(on));$('#p-'+k).hidden=!on});
+  hotSave();
+}
+const hot=window.claude&&window.claude.hot;
+function hotSave(){if(hot&&hot.snapshot)hot.snapshot(()=>({tab,x:Array.from(X),preset:activePreset}))}
+
+/* ---------- mulai ---------- */
+async function start(saved){
+  saved=saved||{};
+  try{
+    const [m,mt,s]=await Promise.all([fetch('model.json').then(r=>r.json()),fetch('meta.json').then(r=>r.json()),fetch('sample.json').then(r=>r.json())]);
+    META=mt;SAMPLE=s;OFF=m.off;MF=dec(m.F,Uint8Array);MT=dec(m.T,Float32Array);MR=dec(m.R,Uint16Array);
+  }catch(e){const er=$('#err');er.hidden=false;er.textContent='Model gagal dimuat. Muat ulang halaman ini.';return}
+  META.feats.forEach((n,i)=>FI[n]=i);
+  v1=makeVerdict($('#v1'));v2=makeVerdict($('#v2'));
+  buildChips();buildForm();buildHasil();
+  if(saved.x&&saved.x.length===41){X=Float32Array.from(saved.x);activePreset=saved.preset||null;syncForm();markChips();run1()}
+  else loadPreset('http');
+  showScore();
+  if('IntersectionObserver' in window)new IntersectionObserver(es=>{inView=es[0].isIntersecting;updMini()}).observe($('#v1'));
+  setTab(saved.tab||'coba');
+}
+['coba','acak','hasil'].forEach(k=>$('#tab-'+k).addEventListener('click',()=>setTab(k)));
+$('#btn-acak').addEventListener('click',()=>{if(SAMPLE)randomOne()});
+$('#btn-massal').addEventListener('click',()=>{if(SAMPLE)massal()});
+if(hot&&hot.ready)hot.ready(start);else start((hot&&hot.data)||{});
+})();
+</script>
+</body>
+</html>
